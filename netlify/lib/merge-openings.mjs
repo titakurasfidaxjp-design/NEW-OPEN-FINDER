@@ -46,6 +46,10 @@ const knownLocations={
 };
 // A street/neighborhood name can coincide with a prefecture (藤沢市石川 ≠ 石川県).
 export function outsideTarget(a){
+  // v6.2: decisive opening-location evidence must take precedence over a
+  // newspaper mentioning a chain's headquarters or place of origin.
+  if(a.geoStatus==='matched')return false;
+  if(a.geoStatus==='outside')return true;
   const t=clean(a.title),r=a.region;
   if(r==='石川'&&/(藤沢市石川|藤沢石川|藤沢市の石川)/.test(t)&&!knownLocations['石川'].test(t))return true;
   if(r==='富山'&&/(富山町|富山地区)/.test(t)&&!knownLocations['富山'].test(t))return true;
@@ -98,11 +102,13 @@ export function mergeOpenings(input){
    const primary=[...items].sort((a,b)=>scoreSource(b)-scoreSource(a))[0];
    const strongest=[...items].sort((a,b)=>(tier[b.quality]-tier[a.quality])||(Number(b.score||0)-Number(a.score||0)))[0];
    const sources=[];const seen=new Set();
+   const geoCandidate=items.find(x=>x.geoStatus==='matched'&&x.geoConfidence==='official')||items.find(x=>x.geoStatus==='matched'&&x.geoSource==='見出し')||items.find(x=>x.geoStatus==='matched');
+   const summaryCandidate=items.find(x=>x.summary&&x.summary.length>=30);
    for(const a of items){if(!a.url||seen.has(a.url))continue;seen.add(a.url);sources.push({source:a.source||'掲載元不明',url:a.url,title:a.title})}
    const firstSeenAt=items.map(a=>a.firstSeenAt).filter(Boolean).sort()[0]||primary.firstSeenAt;
    const discoveryRoutes=[...new Set(items.flatMap(a=>a.discoveryRoutes||[]))];
    return {...primary,quality:strongest.quality,score:strongest.score,industry:strongest.industry,
-      reasons:strongest.reasons,warnings:strongest.warnings,firstSeenAt,
+      reasons:strongest.reasons,warnings:strongest.warnings,geoStatus:geoCandidate?.geoStatus||primary.geoStatus,geoRegion:geoCandidate?.geoRegion||primary.geoRegion,geoEvidence:geoCandidate?.geoEvidence||primary.geoEvidence,geoSource:geoCandidate?.geoSource||primary.geoSource,geoConfidence:geoCandidate?.geoConfidence||primary.geoConfidence,summary:primary.summary||summaryCandidate?.summary||'',firstSeenAt,
       sources,discoveryRoutes,duplicateCount:Math.max(0,sources.length-1),matchedRecords:items.length};
  });
  return {articles:merged.sort((a,b)=>Date.parse(b.firstSeenAt||0)-Date.parse(a.firstSeenAt||0)||(b.score||0)-(a.score||0)),duplicates};

@@ -4,10 +4,10 @@ import { PROFILES, parseRSS, classify, articleId } from '../functions/search-ope
 import {refineOpening} from './refine-opening.mjs';
 import {discoveryPlan,localDiscoveryPlan,LOCAL_INDUSTRIES,EXTRA_INDUSTRIES,TARGET_REGIONS,REGION_CITIES} from './discovery-queries.mjs';
 export {TARGET_REGIONS,REGION_CITIES};
-export const INDUSTRIES=Object.keys(PROFILES);
+export const INDUSTRIES=['買取専門店'];
 export const SHARD_SIZE=11;
 export const SHARD_PARTS=Math.ceil(INDUSTRIES.length/SHARD_SIZE);
-export const STORE_NAME='olf-daily-9pref-v5';
+export const STORE_NAME='olf-daily-fc-v7';
 
 const JST_OFFSET = 9*60*60*1000;
 export function monthWindow(now = new Date()) {
@@ -26,7 +26,7 @@ const order={high:2,review:1,noise:0};
 export function pickArticle(item,industry,region,months,query){
   const candidates=months.map(month=>({month,mode:'general',...item,industry,region,query})).map(a=>({...a,...classify(a)}));
   candidates.sort((a,b)=>(order[b.quality]-order[a.quality])||(b.score-a.score));
-  const best=candidates[0]?refineOpening(candidates[0]):null;
+  const best=candidates[0]?refineOpening({...candidates[0],preGeoQuality:candidates[0].quality}):null;
   if(!best||best.quality==='noise')return null;
   return {...best,id:articleId(best.title,best.source)};
 }
@@ -103,10 +103,10 @@ export async function scanShard(region,part,{getStore,fetcher=fetch,now=new Date
   }
   for(const a of records){
     const before=map.get(a.id),firstSeenAt=before?.firstSeenAt||nowIso;
-    const merged={id:a.id,title:a.title,url:a.url,source:a.source,publishedAt:a.publishedAt,industry:a.industry,region:a.region,month:a.month,quality:a.quality,score:a.score,reasons:a.reasons,warnings:a.warnings,openingDateText:a.openingDateText,geoStatus:a.geoStatus,geoRegion:a.geoRegion,geoEvidence:a.geoEvidence,firstSeenAt,lastSeenAt:nowIso,discoveryRoutes:a.discoveryRoutes||['standard']};
+    const merged={id:a.id,title:a.title,url:a.url,source:a.source,publishedAt:a.publishedAt,summary:a.summary||before?.summary||'',industry:a.industry,signal:a.signal||before?.signal,evidenceLevel:a.evidenceLevel||before?.evidenceLevel,region:a.region,month:a.month,quality:a.quality,preGeoQuality:a.preGeoQuality||before?.preGeoQuality||null,score:a.score,reasons:a.reasons,warnings:a.warnings,openingDateText:a.openingDateText,geoStatus:a.geoStatus,geoRegion:a.geoRegion,geoEvidence:a.geoEvidence,geoSource:a.geoSource,geoConfidence:a.geoConfidence,firstSeenAt,lastSeenAt:nowIso,discoveryRoutes:a.discoveryRoutes||['standard']};
     const routes=[...new Set([...(before?.discoveryRoutes||[]),...merged.discoveryRoutes])];
     if(!before||order[merged.quality]>order[before.quality]||(order[merged.quality]===order[before.quality]&&merged.score>=before.score))map.set(a.id,{...merged,discoveryRoutes:routes});
-    else map.set(a.id,{...before,lastSeenAt:nowIso,discoveryRoutes:routes});
+    else map.set(a.id,{...before,summary:before.summary||merged.summary,preGeoQuality:before.preGeoQuality||merged.preGeoQuality||null,lastSeenAt:nowIso,discoveryRoutes:routes});
   }
   const articles=[...map.values()].sort((a,b)=>Date.parse(b.firstSeenAt)-Date.parse(a.firstSeenAt)).slice(0,240);
   // On total failure, retain last successful snapshot and explicitly report errors.

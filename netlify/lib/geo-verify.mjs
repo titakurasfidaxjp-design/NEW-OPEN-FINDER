@@ -1,5 +1,5 @@
-// OPEN LEAD FINDER v6.0 — geographic location of the OPENING, not the search query.
-// Headline-only evidence is NOT an address verification. Conservative by design.
+// OPEN LEAD FINDER v6.2 — infer the location of the opening from source text, never search terms.
+// This is evidence triage, not external verification of an address.
 export const GEO_TARGET=['愛知','岐阜','静岡','三重','滋賀','石川','福井','富山','長野'];
 const PREFS='北海道 青森 岩手 宮城 秋田 山形 福島 茨城 栃木 群馬 埼玉 千葉 東京 神奈川 新潟 富山 石川 福井 山梨 長野 岐阜 静岡 愛知 三重 滋賀 京都 大阪 兵庫 奈良 和歌山 鳥取 島根 岡山 広島 山口 徳島 香川 愛媛 高知 福岡 佐賀 長崎 熊本 大分 宮崎 鹿児島 沖縄'.split(' ');
 // Deliberately use unambiguous municipality names / named transit landmarks, not free-form fragments.
@@ -80,22 +80,89 @@ function contextual(h,t){
  if(/(?:発祥|出身|由来|本社|監修|提供|生まれ|拠点を持つ)/.test(after.slice(0,10)))score-=4;
  return score;
 }
-export function assessOpeningGeo(item){
- if(item?.official)return {status:'matched',region:item.region,evidence:'公式新店情報の掲載地域',matches:[]};
- const title=clean(item.title),matches=hints(title);
- if(!matches.length)return {status:'unknown',region:null,evidence:'見出しから開業地を特定できません',matches:[]};
- // A bracketed dateline such as 【土浦市】 has priority over unrelated background mentions.
- const leading=title.match(/^[\s【\[]([^】\]]{1,28})[】\]]/);
- if(leading){const inside=matches.filter(m=>m.at>=leading.index&&m.at<leading[0].length);
+// Resolve one piece of editorial evidence. Do not treat the name of a newspaper or
+// the area SEARCHED as the place where a new branch will open.
+function decision(text,origin,strict=false){
+ const t=clean(text).slice(0,3500),matches=hints(t);
+ if(!matches.length)return {status:'unknown',region:null,evidence:`${origin}に所在地の手掛かりなし`,matches:[],source:origin,confidence:'none'};
+ const leading=t.match(/^[\s【\[]([^】\]]{1,28})[】\]]/);
+ if(leading){
+  const inside=matches.filter(m=>m.at>=leading.index&&m.at<leading[0].length);
   const regs=[...new Set(inside.map(x=>x.region))];
-  if(regs.length===1)return result(regs[0],inside,'見出し先頭の地域表記');
+  if(regs.length===1)return result(regs[0],inside,`${origin}冒頭の地名「${inside[0].phrase}」`,origin,'high');
  }
- const weighted=matches.map(h=>({...h,score:contextual(h,title)}));
+ const weighted=matches.map(h=>({...h,score:contextual(h,t),isExplicitPrefecture:h.weight===4}));
+ // RSS descriptions/body text regularly mention a corporation's HQ, origin or
+ // comparisons to other places. They require a stronger location/opening link.
+ if(strict){
+  for(const h of weighted){
+    const before=t.slice(Math.max(0,h.at-48),h.at);
+    const after=t.slice(h.at+h.phrase.length,h.at+h.phrase.length+88);
+    const nearby=t.slice(Math.max(0,h.at-20),h.at+h.phrase.length+90);
+    const opening=/(?:新規|新店舗|新店|オープン|OPEN|開業|開店|開院|開校|出店|開所|開設|グランドオープン)/i.test(nearby);
+    const branch=/(?:店|店舗|院|校|カフェ|ベーカリー|スタジオ|サロン|事業所|教室|施設|所在地|住所|〒)/.test(after.slice(0,45));
+    const originOnly=/(?:発祥|出身|創業|本社|発の|監修|など全国|拠点|移住元|東京本部)/.test(after.slice(0,20));
+    if(opening&&branch)h.score+=6;
+    else if(opening)h.score+=4;
+    if(h.isExplicitPrefecture&&branch)h.score+=2;
+    if(originOnly)h.score-=7;
+    if(!h.isExplicitPrefecture&&!/(市|町|村|駅|区)$/.test(h.phrase)&&!/(?:新規|新店舗|開店|開業|オープン)/.test(after.slice(0,32)))h.score-=5;
+    if(/(?:本社|運営会社|代表取締役|プレスリリース配信元|所在地：).*$/i.test(before)&&!opening)h.score-=5;
+  }
+ }
  const byReg=new Map();for(const h of weighted)byReg.set(h.region,Math.max(h.score,byReg.get(h.region)||0));
  const top=[...byReg.entries()].sort((a,b)=>b[1]-a[1]);
- if(top.length===1)return result(top[0][0],weighted,'記事見出しの所在地表記');
- // With competing locations, do not invent a branch. Require a decisive proximity advantage.
- if(top[0][1]>=top[1][1]+4&&top[0][1]>=6)return result(top[0][0],weighted,'店舗付近の所在地表記（他地域の記載もあり）');
- return {status:'conflict',region:null,evidence:`複数地域の記載：${top.slice(0,4).map(([r])=>r).join('・')}`,matches:weighted};
+ if(!top.length)return {status:'unknown',region:null,evidence:`${origin}に開業地の根拠なし`,matches:[],source:origin,confidence:'none'};
+ const best=weighted.filter(x=>x.region===top[0][0]).sort((a,b)=>b.score-a.score)[0];
+ const threshold=strict?8:0;
+ if(top[0][1]<threshold)return {status:'unknown',region:null,evidence:`${origin}の地名は開業場所と確定できません`,matches:weighted,source:origin,confidence:'low'};
+ if(top.length>1){
+  const lead=top[0][1]-top[1][1];
+  if(lead<(strict?5:4)||top[0][1]<6)return {status:'conflict',region:null,evidence:`${origin}に複数地域：${top.slice(0,4).map(([r])=>r).join('・')}`,matches:weighted,source:origin,confidence:'low'};
+ }
+ const confidence=strict?(best.isExplicitPrefecture||top[0][1]>=11?'high':'medium'):'high';
+ return result(top[0][0],weighted,`${origin}の開業地表記「${best.phrase}」`,origin,confidence);
 }
-function result(region,matches,evidence){return {status:GEO_TARGET.includes(region)?'matched':'outside',region,evidence,matches};}
+function result(region,matches,evidence,source,confidence){return {status:GEO_TARGET.includes(region)?'matched':'outside',region,evidence,matches,source,confidence};}
+function summaryText(item){
+ // RSS publishers may include only a duplicate of the headline or a generic
+ // Google News navigation link. This cannot count as additional evidence.
+ const title=clean(item.title);
+ const text=clean(item.summary||item.description||item.rssDescription||'').slice(0,1200);
+ return text&&text!==title&&!text.startsWith(title+' - ')?text:'';
+}
+export function assessOpeningGeo(item){
+ if(item?.official&&GEO_TARGET.includes(item.region))return {status:'matched',region:item.region,evidence:'公式新店一覧の掲載県',matches:[],source:'official',confidence:'official'};
+ const head=decision(item?.title||'','見出し');
+ const desc=summaryText(item||{});
+ if(head.status==='outside'&&desc){
+  const explanation=decision(desc,'RSS概要',true);
+  if(explanation.status==='matched'&&explanation.region!==head.region){
+   return {status:'conflict',region:null,evidence:`見出しでは${head.region}、RSS概要では${explanation.region}と推定（実際の開業地を要確認）`,matches:[],source:'conflict',confidence:'low'};
+  }
+ }
+ if(head.status==='matched'||head.status==='outside')return head;
+ if(desc){
+  const secondary=decision(desc,'RSS概要',true);
+  if(secondary.status==='matched'||secondary.status==='outside'){
+   if(head.status==='conflict'&&head.matches?.some(x=>x.region!==secondary.region&&x.weight===4)){
+    return {status:'conflict',region:null,evidence:'見出しとRSS概要の地域表記が一致しません',matches:[],source:'conflict',confidence:'low'};
+   }
+   return secondary;
+  }
+  if(secondary.status==='conflict'&&head.status==='unknown')return secondary;
+ }
+ // Optional text provided by trusted future collectors. Do NOT fetch arbitrary
+ // article websites here; RSS summaries are the current automatic source.
+ const metadata=clean(item?.articleDescription||'').slice(0,900);
+ if(metadata){
+  const found=decision(metadata,'記事メタ概要',true);
+  if(found.status==='matched'||found.status==='outside')return found;
+ }
+ const body=clean(item?.articleBody||'').slice(0,2300);
+ if(body){
+  const found=decision(body,'記事本文',true);
+  if(found.status==='matched'||found.status==='outside')return found;
+ }
+ return {...head,evidence:desc?`${head.evidence}（RSS概要でも特定できず）`:head.evidence};
+}

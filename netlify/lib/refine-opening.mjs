@@ -71,17 +71,25 @@ function detectOpeningDate(title,publishedAt){
 export function refineOpening(item){
  const t=compact(item.title),a={...item};
  const notes=[],warnings=[...new Set(Array.isArray(a.warnings)?a.warnings:[])];
- let quality=['high','review','noise'].includes(a.quality)?a.quality:'review';
+ let quality=['high','review','noise'].includes(a.preGeoQuality)?a.preGeoQuality:(['high','review','noise'].includes(a.quality)?a.quality:'review');
  const downgrade=()=>{if(quality==='high')quality='review'};
  // Re-evaluate even historical snapshots; search-region tags are never location evidence.
  const geo=assessOpeningGeo(a);
  a.geoStatus=geo.status;
  a.geoRegion=geo.region;
  a.geoEvidence=geo.evidence;
+ a.geoSource=geo.source||'headline';
+ a.geoConfidence=geo.confidence||'low';
+ // Recover only candidates previously rejected for a missing/wrong headline region,
+ // when the RSS excerpt supplies a specific opening location. Never promote
+ // industry mismatches, promotional articles, or conflicting dates this way.
+ if(quality==='noise'&&geo.status==='matched'&&geo.source==='RSS概要'&&a.signal==='opening'&&a.evidenceLevel&&a.evidenceLevel!=='none'&&!(a.warnings||[]).some(w=>/開業以外|他業種|異なる年月|記事公開日/.test(w))){
+   quality='review';notes.push('RSS概要の所在地根拠で検索候補に復帰（業種・開業日は引き続き要確認）');
+ }
  if(geo.status==='outside'){
   quality='noise';notes.push(`指定9県の対象外：${geo.region}（${geo.evidence}）`);
  }else if(geo.status==='matched'){
-  if(a.region!==geo.region){a.region=geo.region;notes.push(`見出しに基づき所在地を${geo.region}へ修正`)}
+  if(a.region!==geo.region){a.region=geo.region;notes.push(`${geo.source==='RSS概要'?'RSS概要':'見出し'}に基づき所在地を${geo.region}へ修正`)}
  }else{
   downgrade();notes.push(`所在地${geo.status==='conflict'?'の地域が競合':'未確認'}：${geo.evidence}（検索時の県名は証拠として扱いません）`);
  }

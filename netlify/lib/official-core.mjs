@@ -2,7 +2,7 @@ import {EXTRA_IDS,scanExtraOfficial} from './official-extras.mjs';
 import {scanSalesOfficial} from './official-sales.mjs';
 // v5.4: conservative parsing of publicly published *official* opening lists.
 // A blank result is not silently treated as success if the document structure changes.
-export const SOURCE_IDS=['rintosull','daikichi',...EXTRA_IDS.filter(s=>s!=='anytime'),'ikuraya','repilates'];
+export const SOURCE_IDS=['daikichi','otakaraya','wakaba','ikuraya'];
 export const OFFICIAL_STORE='olf-official-v54';
 export const NINE=['愛知','岐阜','静岡','三重','滋賀','石川','福井','富山','長野'];
 const REGION_NAMES=new Map(NINE.flatMap(x=>[[x,x],[x+'県',x]]));

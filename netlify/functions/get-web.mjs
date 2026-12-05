@@ -1,0 +1,4 @@
+import {getStore} from '@netlify/blobs';
+import {WEB_STORE} from '../lib/web-leads.mjs';
+import {TARGET_REGIONS} from '../lib/discovery-queries.mjs';
+export default async function(){try{const store=getStore(WEB_STORE);const pieces=await Promise.all(TARGET_REGIONS.map(async region=>({region,data:await store.get(region,{type:'json',consistency:'strong'})})));const map=new Map();for(const {data} of pieces)for(const a of data?.articles||[]){const old=map.get(a.id);if(!old||old.region==='未確認'&&a.region!=='未確認')map.set(a.id,{...a,firstSeenAt:[old?.firstSeenAt,a.firstSeenAt].filter(Boolean).sort()[0]});}return Response.json({articles:[...map.values()],googleEnabled:!!process.env.SERPER_API_KEY,summary:pieces.map(({region,data})=>({region,updatedAt:data?.updatedAt,completed:data?.completed,expected:data?.expected,errors:data?.errors||[]}))},{headers:{'Cache-Control':'no-store'}});}catch(e){return Response.json({error:String(e.message)},{status:500});}}
